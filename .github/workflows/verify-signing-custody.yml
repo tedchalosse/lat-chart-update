@@ -1,0 +1,97 @@
+# Owner-approved public-fingerprint custody proof. No publication permission.
+name: Vérifier garde durable de la signature LAT Charts
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-signing-custody.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof1:
+    if: github.repository == 'tedchalosse/lat-chart-update' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: lat-charts-signing
+    timeout-minutes: 3
+    steps:
+      - name: Preuve de garde 1 (aucune publication)
+        shell: bash
+        env:
+          LAT_CHARTS_ED25519_DER: ${{ secrets.LAT_CHARTS_ED25519_DER }}
+          EXPECTED_PUBLIC_FINGERPRINT: ab622e9a51073b4b36a90a6402fd354739716b4643cfa52df9c77de2094d9a95
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          'use strict';
+          // Two independent GitHub hosted jobs; public proof only.
+          // Only the public fingerprint, challenge and signature leave the process.
+          const crypto=require('node:crypto');
+          function proof(secret,expected,context){
+           if(typeof secret!=='string'||secret.length>512||!/^[A-Za-z0-9+/]+={0,2}$/.test(secret)||secret.length%4!==0||
+             !/^[a-f0-9]{64}$/.test(expected||'')||context?.repo!=='tedchalosse/lat-chart-update'||context.repoId!=='1511448068'||
+             context.ref!=='refs/heads/main'||!/^\d+$/.test(context.runId||'')||!/^\d+$/.test(context.attempt||'')||
+             !['proof1','proof2'].includes(context.job||''))throw Error('Contexte de signature non valide.');
+           const der=Buffer.from(secret,'base64');let key;
+           try{key=crypto.createPrivateKey({key:der,format:'der',type:'pkcs8'});}finally{der.fill(0);}
+           if(key.asymmetricKeyType!=='ed25519')throw Error('Clé non valide.');
+           const pub=crypto.createPublicKey(key),fp=crypto.createHash('sha256').update(pub.export({format:'der',type:'spki'})).digest('hex');
+           if(fp!==expected)throw Error('Empreinte publique différente.');
+           const challenge=Buffer.from('LAT-Charts-custody-proof-v1:'+context.repoId+':'+context.runId+':'+context.attempt+':'+context.job+':'+crypto.randomBytes(24).toString('hex'));
+           const sig=crypto.sign(null,challenge,key);
+           if(!crypto.verify(null,challenge,pub,sig))throw Error('Vérification de la preuve impossible.');
+           return {fingerprint:fp,challenge:challenge.toString('base64'),signature:sig.toString('base64')};
+          }
+          if(true){
+           try{
+            const secret=process.env.LAT_CHARTS_ED25519_DER;delete process.env.LAT_CHARTS_ED25519_DER;
+            const result=proof(secret,process.env.EXPECTED_PUBLIC_FINGERPRINT,{
+              repo:process.env.GITHUB_REPOSITORY,repoId:process.env.GITHUB_REPOSITORY_ID,ref:process.env.GITHUB_REF,
+              runId:process.env.GITHUB_RUN_ID,attempt:process.env.GITHUB_RUN_ATTEMPT,job:process.env.GITHUB_JOB});
+            console.log(JSON.stringify(result)); // public material only
+           }catch{console.error('Preuve de signature refusée. Aucun secret affiché.');process.exitCode=1;}
+          }
+          NODE
+  proof2:
+    needs: proof1
+    if: github.repository == 'tedchalosse/lat-chart-update' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: lat-charts-signing
+    timeout-minutes: 3
+    steps:
+      - name: Preuve indépendante 2 (runner neuf, aucune publication)
+        shell: bash
+        env:
+          LAT_CHARTS_ED25519_DER: ${{ secrets.LAT_CHARTS_ED25519_DER }}
+          EXPECTED_PUBLIC_FINGERPRINT: ab622e9a51073b4b36a90a6402fd354739716b4643cfa52df9c77de2094d9a95
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          'use strict';
+          // Two independent GitHub hosted jobs; public proof only.
+          // Only the public fingerprint, challenge and signature leave the process.
+          const crypto=require('node:crypto');
+          function proof(secret,expected,context){
+           if(typeof secret!=='string'||secret.length>512||!/^[A-Za-z0-9+/]+={0,2}$/.test(secret)||secret.length%4!==0||
+             !/^[a-f0-9]{64}$/.test(expected||'')||context?.repo!=='tedchalosse/lat-chart-update'||context.repoId!=='1511448068'||
+             context.ref!=='refs/heads/main'||!/^\d+$/.test(context.runId||'')||!/^\d+$/.test(context.attempt||'')||
+             !['proof1','proof2'].includes(context.job||''))throw Error('Contexte de signature non valide.');
+           const der=Buffer.from(secret,'base64');let key;
+           try{key=crypto.createPrivateKey({key:der,format:'der',type:'pkcs8'});}finally{der.fill(0);}
+           if(key.asymmetricKeyType!=='ed25519')throw Error('Clé non valide.');
+           const pub=crypto.createPublicKey(key),fp=crypto.createHash('sha256').update(pub.export({format:'der',type:'spki'})).digest('hex');
+           if(fp!==expected)throw Error('Empreinte publique différente.');
+           const challenge=Buffer.from('LAT-Charts-custody-proof-v1:'+context.repoId+':'+context.runId+':'+context.attempt+':'+context.job+':'+crypto.randomBytes(24).toString('hex'));
+           const sig=crypto.sign(null,challenge,key);
+           if(!crypto.verify(null,challenge,pub,sig))throw Error('Vérification de la preuve impossible.');
+           return {fingerprint:fp,challenge:challenge.toString('base64'),signature:sig.toString('base64')};
+          }
+          if(true){
+           try{
+            const secret=process.env.LAT_CHARTS_ED25519_DER;delete process.env.LAT_CHARTS_ED25519_DER;
+            const result=proof(secret,process.env.EXPECTED_PUBLIC_FINGERPRINT,{
+              repo:process.env.GITHUB_REPOSITORY,repoId:process.env.GITHUB_REPOSITORY_ID,ref:process.env.GITHUB_REF,
+              runId:process.env.GITHUB_RUN_ID,attempt:process.env.GITHUB_RUN_ATTEMPT,job:process.env.GITHUB_JOB});
+            console.log(JSON.stringify(result)); // public material only
+           }catch{console.error('Preuve de signature refusée. Aucun secret affiché.');process.exitCode=1;}
+          }
+          NODE
