@@ -1,0 +1,135 @@
+# Reviewed code-only LAT Charts 0.4.27 update. No chart data, source tree, or private key publication.
+name: Publier LAT Charts 0.4.27 design · mise à jour signée
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-delta-0427.yml']
+permissions:
+  contents: write
+concurrency:
+  group: lat-charts-delta-0427
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'tedchalosse/lat-chart-update' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: lat-charts-signing
+    timeout-minutes: 10
+    env:
+      GH_REPO: tedchalosse/lat-chart-update
+      EXPECTED_PUBLIC_FINGERPRINT: ab622e9a51073b4b36a90a6402fd354739716b4643cfa52df9c77de2094d9a95
+      INPUT_COMMIT: df039311cb9a402b3690790ded0ce22fc545af43
+      INPUT_BLOB: f31368c6f9b504503577e87812adabeb0cc0ef7d
+      INPUT_SHA256: 41cb9ae8ae6d3681e705c1c6d63498eddcafa37194bda90a5a940c06d61085c2
+      INPUT_BYTES: '190104'
+    steps:
+      - name: Fetch exact reviewed delta and preserve both existing references
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/lat-delta-0427"
+          cd "$RUNNER_TEMP/lat-delta-0427"
+          if gh release view v0.4.27 >/dev/null 2>&1; then echo 'Release already exists; refusing to alter it'; exit 1; fi
+          gh api "repos/tedchalosse/lat-chart-update/contents/release-inputs/0.4.27/lat-charts-0.4.27.json?ref=$INPUT_COMMIT" > input-record.json
+          jq -e --arg blob "$INPUT_BLOB" --argjson bytes "$INPUT_BYTES" '.type=="file" and .encoding=="base64" and .sha==$blob and .size==$bytes and .path=="release-inputs/0.4.27/lat-charts-0.4.27.json"' input-record.json >/dev/null
+          jq -r .content input-record.json | base64 --decode > lat-charts-0.4.27.json
+          test "$(wc -c < lat-charts-0.4.27.json)" -eq "$INPUT_BYTES"
+          echo "$INPUT_SHA256  lat-charts-0.4.27.json" | sha256sum --check
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors --proto '=https' --proto-redir '=https' 'https://github.com/tedchalosse/lat-chart-update/releases/download/v0.4.25/lat-charts-manifest.json' -o previous-0425.json
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors --proto '=https' --proto-redir '=https' 'https://github.com/tedchalosse/lat-chart-update/releases/download/v0.4.26/lat-charts-manifest.json' -o previous-0426.json
+          echo '90d4630fdfad9b80b0fff9b8d560d073cb8a02c6018119da422dead5f3af1b59  previous-0425.json' | sha256sum --check
+          echo 'f133b6a0215f03ad803fb68b7e4bab72d6aef3053e5245ba58a32da57c56f9fe  previous-0426.json' | sha256sum --check
+      - name: Validate code-only inputs and sign the authenticated delta manifest
+        shell: bash
+        env:
+          LAT_CHARTS_ED25519_DER: ${{ secrets.LAT_CHARTS_ED25519_DER }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/lat-delta-0427"
+          node <<'NODE'
+          'use strict';
+          const fs=require('node:fs'),crypto=require('node:crypto'),assert=require('node:assert/strict');
+          const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
+          const hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+          const b64=v=>typeof v==='string'&&v.length%4===0&&/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(v);
+          try{
+            const input=process.env.LAT_CHARTS_ED25519_DER;delete process.env.LAT_CHARTS_ED25519_DER;
+            assert.equal(process.env.GITHUB_REPOSITORY,'tedchalosse/lat-chart-update');
+            assert.equal(process.env.GITHUB_REPOSITORY_ID,'1511448068');
+            assert.equal(process.env.GITHUB_REF,'refs/heads/main');
+            const b=fs.readFileSync('lat-charts-0.4.27.json'),expectedSha=process.env.INPUT_SHA256;
+            assert.equal(b.length,190104);assert.equal(sha(b),expectedSha);
+            const v=JSON.parse(b);
+            assert.deepEqual(Object.keys(v).sort(),['files','from','schema','version']);
+            assert.equal(v.schema,1);assert.equal(v.from,'0.4.26');assert.equal(v.version,'0.4.27');
+            const expected=[
+              ['package.json','1e56364d2d7c233a2e028d224518f8af0b0d3e0091fc63d5247405c65c56df18','3c5f81bdc171199a917d026a8de2da5d7ce06d22e831aa3934f523a77e029b51'],
+              ['package-lock.json','a85a7f53734c4535875e28ba09d48f1cd33f5bfa543468003d9e3f7b4406f1bc','3fe9e1c39bf850ac850c3913fd1ccadf8295195f89d62792910775393791fd98'],
+              ['index.html','707560357ad112ea1c7c296b6550b8ca992bc9e5964051259ec273330d9e4d9c','f32b890d0ded49124d817fea23b9599ce5016fe2ef4626cd7e93151f6698b1c2'],
+              ['software-update-ui.js','b7d34fb354132a759745a76d301b24d536a9de3c1ae4c556237b62a8e4db6304','3dcb59f688239e2bfbbceaa7074c54b028a7d60a5bf77e35f3659a0fff607f4c'],
+              ['flight-menu.js','26fd43229431105d5c8b23d4cdc738fec1a1ab3ee670537a330e89f66ae63b6a','7b55eb83d9620c3bab8607e1e963c3e9b7a654c7e1732d40ebcf686666df8aba']
+            ];
+            assert.deepEqual(v.files.map(f=>[f.path,f.before,f.sha256]),expected);
+            for(const f of v.files){
+              assert.ok(hash(f.before)&&hash(f.sha256));
+              if(f.path==='index.html'){
+                assert.deepEqual(Object.keys(f).sort(),['before','patch','path','sha256']);assert.equal(f.patch.length,2);
+                let changed=0,previousEnd=0,lastOffset=-1;
+                for(const op of f.patch){
+                  assert.deepEqual(Object.keys(op).sort(),['data','offset','remove']);
+                  assert.ok(Number.isSafeInteger(op.offset)&&Number.isSafeInteger(op.remove)&&op.offset>=previousEnd&&op.offset!==lastOffset&&op.remove>=0&&op.offset+op.remove<=4523258&&b64(op.data));
+                  const data=Buffer.from(op.data,'base64'),text=data.toString('utf8');
+                  assert.ok(!text.includes('<script type="application/json" id="dataset">')&&!text.includes('Nunapitchuk Airport')&&!text.includes('BEGIN PRIVATE KEY')&&!text.includes('BEGIN ENCRYPTED PRIVATE KEY'));
+                  changed+=data.length+op.remove;previousEnd=op.offset+op.remove;lastOffset=op.offset;
+                }
+                assert.equal(changed,149403);
+              }else{
+                assert.deepEqual(Object.keys(f).sort(),['before','data','path','sha256']);assert.ok(b64(f.data));
+                const bytes=Buffer.from(f.data,'base64');assert.equal(sha(bytes),f.sha256);assert.ok(!bytes.toString('utf8').includes('BEGIN PRIVATE KEY'));
+              }
+            }
+            assert.ok(typeof input==='string'&&input.length<=512&&b64(input));
+            const der=Buffer.from(input,'base64');let key;try{key=crypto.createPrivateKey({key:der,type:'pkcs8',format:'der'});}finally{der.fill(0);}
+            assert.equal(key.asymmetricKeyType,'ed25519');const pub=crypto.createPublicKey(key),fp=sha(pub.export({format:'der',type:'spki'}));assert.equal(fp,process.env.EXPECTED_PUBLIC_FINGERPRINT);
+            const now=Date.now(),m={schema:1,kind:'delta',product:'LAT Charts',channel:'public',from:'0.4.26',version:'0.4.27',size:b.length,sha256:expectedSha,issuedAt:now,expiresAt:now+90*86400e3};
+            const payload=Buffer.from(JSON.stringify(m)),sig=crypto.sign(null,payload,key);assert.ok(crypto.verify(null,payload,pub,sig));
+            const signed=Buffer.from(JSON.stringify({payload:payload.toString('base64'),signature:sig.toString('base64')}));
+            fs.writeFileSync('lat-charts-manifest.json',signed,{flag:'wx'});
+            console.log('Verified reviewed delta '+expectedSha+'; manifest SHA256 '+sha(signed)+'; manifest bytes '+signed.length+'; expiresAt '+m.expiresAt+'; public fingerprint '+fp);
+          }catch{console.error('Validation/signature refusée. Aucun secret affiché.');process.exit(1);}
+          NODE
+      - name: Create draft with exactly two public assets and compare bytes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/lat-delta-0427"
+          gh release create v0.4.27 lat-charts-0.4.27.json lat-charts-manifest.json --draft --target "$GITHUB_SHA" --title 'LAT Charts 0.4.27 – identité LAT' --notes 'Nouveau design LAT, carte centrale, procédures et outils conservés. Mise à jour authentifiée de 0.4.26 uniquement. Aucun jeu de données ni carte officielle distribué. Simulation uniquement.'
+          gh release view v0.4.27 --json isDraft,tagName,assets | jq -e '.isDraft and .tagName=="v0.4.27" and ([.assets[].name]|sort)==["lat-charts-0.4.27.json","lat-charts-manifest.json"]'
+          mkdir draft
+          gh release download v0.4.27 --pattern lat-charts-0.4.27.json --pattern lat-charts-manifest.json --dir draft
+          cmp lat-charts-0.4.27.json draft/lat-charts-0.4.27.json
+          cmp lat-charts-manifest.json draft/lat-charts-manifest.json
+          sha256sum lat-charts-0.4.27.json draft/lat-charts-0.4.27.json lat-charts-manifest.json draft/lat-charts-manifest.json
+      - name: Publish reviewed draft, check public latest assets, preserve previous manifests
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/lat-delta-0427"
+          gh release edit v0.4.27 --draft=false --latest
+          gh api repos/tedchalosse/lat-chart-update/releases/latest | jq -e '.tag_name=="v0.4.27" and (.draft|not) and (.prerelease|not) and ([.assets[].name]|sort)==["lat-charts-0.4.27.json","lat-charts-manifest.json"]'
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --retry-delay 4 --proto '=https' --proto-redir '=https' 'https://github.com/tedchalosse/lat-chart-update/releases/latest/download/lat-charts-manifest.json' -o latest-public.json
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --retry-delay 4 --proto '=https' --proto-redir '=https' 'https://github.com/tedchalosse/lat-chart-update/releases/download/v0.4.27/lat-charts-0.4.27.json' -o delta-public.json
+          cmp lat-charts-manifest.json latest-public.json
+          cmp lat-charts-0.4.27.json delta-public.json
+          sha256sum latest-public.json delta-public.json
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors --proto '=https' --proto-redir '=https' 'https://github.com/tedchalosse/lat-chart-update/releases/download/v0.4.25/lat-charts-manifest.json' -o previous-after-0425.json
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors --proto '=https' --proto-redir '=https' 'https://github.com/tedchalosse/lat-chart-update/releases/download/v0.4.26/lat-charts-manifest.json' -o previous-after-0426.json
+          cmp previous-0425.json previous-after-0425.json
+          cmp previous-0426.json previous-after-0426.json
+          sha256sum previous-after-0425.json previous-after-0426.json
