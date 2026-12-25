@@ -1,0 +1,63 @@
+name: Publish LAT Charts signed baseline 0.4.25
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-baseline-0425.yml']
+permissions:
+  contents: write
+concurrency:
+  group: lat-charts-baseline-0425
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'tedchalosse/lat-chart-update' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: tedchalosse/lat-chart-update
+      BASELINE_JSON: '{"payload":"eyJzY2hlbWEiOjEsImtpbmQiOiJiYXNlbGluZSIsInByb2R1Y3QiOiJMQVQgQ2hhcnRzIiwiY2hhbm5lbCI6InB1YmxpYyIsInZlcnNpb24iOiIwLjQuMjUiLCJpc3N1ZWRBdCI6MTc5ODIwNzk0NzEyMiwiZXhwaXJlc0F0IjoxODA1OTgzOTQ3MTIyfQ==","signature":"GDBAKdFWm7enCTMj4e4juhlz3+UsXEgtqLtiUmHS8DVbBOvgRC4rInFS0Eb6uyC4kEIvtEgX2YFerB/ZZocMBw=="}'
+      EXPECTED_SHA256: 90d4630fdfad9b80b0fff9b8d560d073cb8a02c6018119da422dead5f3af1b59
+    steps:
+      - name: Verify pinned signed baseline and ensure release does not exist
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/lat-baseline"
+          cd "$RUNNER_TEMP/lat-baseline"
+          printf '%s' "$BASELINE_JSON" > lat-charts-manifest.json
+          test "$(wc -c < lat-charts-manifest.json)" -eq 309
+          printf '%s  %s\n' "$EXPECTED_SHA256" lat-charts-manifest.json | sha256sum -c -
+          node <<'NODE'
+          const fs=require('node:fs'),crypto=require('node:crypto');
+          const envelope=JSON.parse(fs.readFileSync('lat-charts-manifest.json'));
+          const payload=Buffer.from(envelope.payload,'base64'),sig=Buffer.from(envelope.signature,'base64');
+          const key=crypto.createPublicKey('-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAiNdsZup0KUZq/RTHSgjtORhza58u/WUynCooxFQP8QA=\n-----END PUBLIC KEY-----\n');
+          if(crypto.createHash('sha256').update(key.export({format:'der',type:'spki'})).digest('hex')!=='a5ea68c410e2aaf19f0105e139af8fdd497b46b3e8079512523684f9ccddf335'||!crypto.verify(null,payload,key,sig))throw Error('Signature verification failed');
+          const m=JSON.parse(payload);
+          if(m.kind!=='baseline'||m.schema!==1||m.product!=='LAT Charts'||m.channel!=='public'||m.version!=='0.4.25'||m.expiresAt<=Date.now()||Object.keys(m).sort().join(',')!=='channel,expiresAt,issuedAt,kind,product,schema,version')throw Error('Invalid baseline');
+          console.log('Verified exact signed baseline 0.4.25');
+          NODE
+          if gh release view v0.4.25 >/dev/null 2>&1; then echo 'Release already exists; refusing to alter it'; exit 1; fi
+      - name: Create draft with only the verified manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/lat-baseline"
+          gh release create v0.4.25 lat-charts-manifest.json --draft --target "$GITHUB_SHA" --title 'LAT Charts 0.4.25 – canal de mises à jour' --notes 'Canal de mises à jour logicielles de LAT Charts. Version de référence 0.4.25 ; installation initiale par archive authentifiée. Simulation uniquement.'
+          gh release view v0.4.25 --json isDraft,tagName,assets | jq -e '.isDraft and .tagName=="v0.4.25" and (.assets | length)==1 and .assets[0].name=="lat-charts-manifest.json" and .assets[0].size==309'
+          mkdir draft
+          gh release download v0.4.25 --pattern lat-charts-manifest.json --dir draft
+          cmp lat-charts-manifest.json draft/lat-charts-manifest.json
+          printf '%s  %s\n' "$EXPECTED_SHA256" draft/lat-charts-manifest.json | sha256sum -c -
+      - name: Publish only independently verified draft and verify latest public asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/lat-baseline"
+          gh release edit v0.4.25 --draft=false --latest
+          gh api repos/tedchalosse/lat-chart-update/releases/latest | jq -e '.tag_name=="v0.4.25" and (.draft|not) and (.prerelease|not) and (.assets|length)==1 and .assets[0].name=="lat-charts-manifest.json" and .assets[0].size==309'
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --retry-delay 4 --proto '=https' --proto-redir '=https' 'https://github.com/tedchalosse/lat-chart-update/releases/latest/download/lat-charts-manifest.json' -o latest-public.json
+          cmp lat-charts-manifest.json latest-public.json
+          printf '%s  %s\n' "$EXPECTED_SHA256" latest-public.json | sha256sum -c -
+          echo 'Verified public latest asset: 309 bytes; no installer or data published.'
