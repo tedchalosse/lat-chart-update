@@ -1,0 +1,79 @@
+# Owner-approved protected signing. Baseline manifest only; no source or dataset publication.
+name: Publier nouvelle référence signée LAT Charts 0.4.26
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-new-baseline-0426.yml']
+permissions:
+  contents: write
+concurrency:
+  group: lat-charts-baseline-0426
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'tedchalosse/lat-chart-update' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: lat-charts-signing
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: tedchalosse/lat-chart-update
+      EXPECTED_PUBLIC_FINGERPRINT: ab622e9a51073b4b36a90a6402fd354739716b4643cfa52df9c77de2094d9a95
+    steps:
+      - name: Preserve the previous public reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors --proto '=https' --proto-redir '=https' 'https://github.com/tedchalosse/lat-chart-update/releases/download/v0.4.25/lat-charts-manifest.json' -o "$RUNNER_TEMP/old-baseline-0425.json"
+          echo "90d4630fdfad9b80b0fff9b8d560d073cb8a02c6018119da422dead5f3af1b59  $RUNNER_TEMP/old-baseline-0425.json" | sha256sum --check
+      - name: Sign reference manifest with protected key — no existing tag modified
+        shell: bash
+        env:
+          LAT_CHARTS_ED25519_DER: ${{ secrets.LAT_CHARTS_ED25519_DER }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/lat-baseline-0426"
+          cd "$RUNNER_TEMP/lat-baseline-0426"
+          if gh release view v0.4.26 >/dev/null 2>&1; then echo 'Release already exists; refusing to alter it'; exit 1; fi
+          node <<'NODE'
+          const fs=require('node:fs'),crypto=require('node:crypto');
+          try{
+            const input=process.env.LAT_CHARTS_ED25519_DER;
+            delete process.env.LAT_CHARTS_ED25519_DER;
+            const expected=process.env.EXPECTED_PUBLIC_FINGERPRINT;
+            if(process.env.GITHUB_REPOSITORY!=='tedchalosse/lat-chart-update'||process.env.GITHUB_REPOSITORY_ID!=='1511448068'||process.env.GITHUB_REF!=='refs/heads/main'||!/^[a-f0-9]{64}$/.test(expected||'')||typeof input!=='string'||input.length>512||!/^[A-Za-z0-9+/]+={0,2}$/.test(input)||input.length%4!==0)throw Error();
+            const der=Buffer.from(input,'base64');let key;try{key=crypto.createPrivateKey({key:der,type:'pkcs8',format:'der'});}finally{der.fill(0);}
+            const pub=crypto.createPublicKey(key),fp=crypto.createHash('sha256').update(pub.export({format:'der',type:'spki'})).digest('hex');
+            if(key.asymmetricKeyType!=='ed25519'||fp!==expected)throw Error();
+            const now=Date.now(),m={schema:1,kind:'baseline',product:'LAT Charts',channel:'public',version:'0.4.26',issuedAt:now,expiresAt:now+90*86400e3};
+            const payload=Buffer.from(JSON.stringify(m)),sig=crypto.sign(null,payload,key);
+            if(!crypto.verify(null,payload,pub,sig))throw Error();
+            const signed=Buffer.from(JSON.stringify({payload:payload.toString('base64'),signature:sig.toString('base64')}));
+            fs.writeFileSync('lat-charts-manifest.json',signed,{flag:'wx'});
+            console.log('Verified new baseline public fingerprint '+fp+'; SHA256 '+crypto.createHash('sha256').update(signed).digest('hex')+'; bytes '+signed.length);
+          }catch{console.error('Signing refused. No secret printed.');process.exit(1);}
+          NODE
+      - name: Create and independently verify only the draft manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/lat-baseline-0426"
+          gh release create v0.4.26 lat-charts-manifest.json --draft --target "$GITHUB_SHA" --title 'LAT Charts 0.4.26 – nouveau canal authentifié' --notes 'Version de référence 0.4.26. Réinstallation initiale authentifiée obligatoire après rotation de la clé. Simulation uniquement.'
+          gh release view v0.4.26 --json isDraft,tagName,assets | jq -e '.isDraft and .tagName=="v0.4.26" and (.assets | length)==1 and .assets[0].name=="lat-charts-manifest.json"'
+          mkdir draft
+          gh release download v0.4.26 --pattern lat-charts-manifest.json --dir draft
+          cmp lat-charts-manifest.json draft/lat-charts-manifest.json
+          sha256sum lat-charts-manifest.json draft/lat-charts-manifest.json
+      - name: Publish reviewed draft and verify latest public asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/lat-baseline-0426"
+          gh release edit v0.4.26 --draft=false --latest
+          gh api repos/tedchalosse/lat-chart-update/releases/latest | jq -e '.tag_name=="v0.4.26" and (.draft|not) and (.prerelease|not) and (.assets|length)==1 and .assets[0].name=="lat-charts-manifest.json"'
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --retry-delay 4 --proto '=https' --proto-redir '=https' 'https://github.com/tedchalosse/lat-chart-update/releases/latest/download/lat-charts-manifest.json' -o latest-public.json
+          cmp lat-charts-manifest.json latest-public.json
+          sha256sum latest-public.json
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors --proto '=https' --proto-redir '=https' 'https://github.com/tedchalosse/lat-chart-update/releases/download/v0.4.25/lat-charts-manifest.json' -o previous-after.json
+          cmp "$RUNNER_TEMP/old-baseline-0425.json" previous-after.json
+          sha256sum previous-after.json
